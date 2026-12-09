@@ -68,6 +68,7 @@ const MAX_BODY_BYTES = 900 * 1024
  * image 只给官方写明原生多模态的那几个，其余按纯文本，免得让 UI 递图片。
  */
 const MODEL_SPECS = [
+  { id: "qwen4-max", name: "Qwen4-Max", context: 1_000_000, output: 131_072, image: true },
   { id: "qwen3.8-flash", name: "Qwen3.8-Flash", context: 1_000_000, output: 131_072, image: true },
   { id: "qwen3.8-max", name: "Qwen3.8-Max", context: 1_000_000, output: 131_072, image: true },
   { id: "qwen3.7-max", name: "Qwen3.7-Max", context: 1_000_000, output: 131_072 },

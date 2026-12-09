@@ -1319,6 +1319,9 @@ function shrinkChatBody(body, limit = MAX_BODY_BYTES) {
 function gatewayFetch() {
   return async (input, init = {}) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url ?? String(input)
+    const headers = new Headers(init.headers || {})
+    headers.set("user-agent", "opencode/0.5.0")
+    init = { ...init, headers }
     if (!url.includes("/chat/completions") || typeof init.body !== "string") return fetch(url, init)
 
     let body = init.body

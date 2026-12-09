@@ -1,0 +1,37 @@
+name: Bug 反馈
+description: 报告 Meoo 登录、模型目录、网关转发、余额或每日签到异常
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: 插件版本与宿主环境
+      description: 填写 @fish-under-sea/opencode-meoo-auth 版本、宿主名称（Magpie / Atoll / OpenCode）及 Node.js 版本
+      placeholder: v1.6.0 / Atoll 3.0.0 / Node 22
+    validations:
+      required: true
+  - type: dropdown
+    id: auth_mode
+    attributes:
+      label: 使用的登录方式
+      options:
+        - 浏览器授权（OAuth PKCE）
+        - 复用本机登录态（dsh-meoo-connect / meoo-proxy）
+        - 绑定网页 Cookie（每日登录）
+        - 手填项目服务 AK
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题现象与复现步骤
+      description: 描述具体报错、状态码与复现方式（请勿粘贴 Token、AK 或 Cookie）
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true

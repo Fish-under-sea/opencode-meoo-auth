@@ -1,0 +1,12 @@
+name: 功能建议 / 新模型适配
+description: 建议新增 Meoo 网关模型规格、认证方式或体验改进
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 需求说明
+      description: 描述希望增加的模型 ID、能力或插件行为，并附上 Meoo 官方文档参考链接（如有）
+    validations:
+      required: true

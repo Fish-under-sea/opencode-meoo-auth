@@ -2,6 +2,7 @@
 // 覆盖：模型目录解析、AK 三种登录路径、项目选择、续期、loader/config 契约。
 import test from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { MeooAuthPlugin, _internal } from "../index.mjs"
 
 const {
@@ -188,6 +189,11 @@ test("configModels/runtimeModel：规格表给出真实上限，视觉模型按�
   assert.equal(cm["deepseek-v4-pro-0813"].limit.context, 1_000_000)
   assert.equal(cm["deepseek-v4-pro-0813"].limit.output, 384_000)
   assert.equal(cm["qwen3.8-max"].limit.output, 131_072)
+  assert.equal(cm["qwen4-max"].name, "Qwen4-Max")
+  assert.equal(cm["qwen4-max"].limit.context, 1_000_000)
+  assert.equal(cm["qwen4-max"].limit.output, 131_072)
+  assert.equal(cm["qwen4-max"].attachment, true)
+  assert.deepEqual(cm["qwen4-max"].modalities.input, ["text", "image"])
   assert.equal(cm["glm-5.2"].tool_call, true)
   // 视觉模型：目录里没有，但规格表里有，预登录阶段就该看得见
   assert.equal(cm["qwen3-vl-plus"].limit.context, 262_144)
@@ -807,6 +813,38 @@ test("gatewayFetch：网关仍回 413 时再压一轮重试", async () => {
   } finally {
     globalThis.fetch = prev
   }
+})
+
+test("gatewayFetch：强制覆写 user-agent 为 opencode/0.5.0，并保留其余请求头", async () => {
+  const seen = []
+  const prev = globalThis.fetch
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url, headers: new Headers(init.headers) })
+    return new Response("ok", { status: 200 })
+  }
+  try {
+    const f = gatewayFetch()
+    await f("https://gw.test/models", { headers: { "user-agent": "magpie/2.3.0", authorization: "Bearer ak-1" } })
+    const req = new Request("https://gw.test/chat/completions", {
+      method: "POST",
+      headers: { "user-agent": "magpie/2.3.0", "x-custom": "keep" },
+      body: JSON.stringify({ model: "qwen4-max", messages: [{ role: "user", content: "hi" }] }),
+    })
+    await f(req)
+    assert.equal(seen[0].headers.get("user-agent"), "opencode/0.5.0")
+    assert.equal(seen[0].headers.get("authorization"), "Bearer ak-1")
+    assert.equal(seen[1].headers.get("user-agent"), "opencode/0.5.0")
+    assert.equal(seen[1].headers.get("x-custom"), "keep")
+  } finally {
+    globalThis.fetch = prev
+  }
+})
+
+test("package.json：magpie.icon 与根目录官方 icon.png 保持一致", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+  const iconB64 = readFileSync(new URL("../icon.png", import.meta.url)).toString("base64")
+  assert.equal(pkg.icon, "./icon.png")
+  assert.equal(pkg.magpie?.icon, `data:image/png;base64,${iconB64}`)
 })
 
 // ---- 余额（usage）-----------------------------------------------------------

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Magpie / Atoll 宿主问题
+    url: https://github.com/Fish-under-sea/Atoll/issues
+    about: 如果是宿主客户端自身而非 Meoo 插件的问题，请前往 Atoll 仓库反馈

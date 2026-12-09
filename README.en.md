@@ -1,5 +1,9 @@
 <div align="center">
 
+<p>
+  <img src="icon.png" width="72" height="72" alt="Meoo" />
+</p>
+
 # opencode-meoo-auth
 
 <p>
@@ -8,7 +12,7 @@
 
 <p>
   <img src="https://img.shields.io/badge/Status-On--Demand%20%7C%20%E6%8C%89%E9%9C%80%E7%BB%B4%E6%8A%A4-d29922?style=flat-square" alt="Status: On-Demand" />
-  <img src="https://img.shields.io/badge/Version-v1.5.0-1f6feb?style=flat-square" alt="Version v1.5.0" />
+  <img src="https://img.shields.io/badge/Version-v1.6.0-1f6feb?style=flat-square" alt="Version v1.6.0" />
   <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" />
   <img src="https://img.shields.io/badge/License-MIT-6e7681?style=flat-square" alt="License MIT" />
 </p>
@@ -96,6 +100,7 @@ opencode auth login   # Select Meoo
 
 | Model | Model ID | Context | Max Output | Vision |
 | :--- | :--- | :--- | :--- | :---: |
+| Qwen4-Max | `qwen4-max` | 1M | 131072 | ✓ |
 | Qwen3.8-Flash | `qwen3.8-flash` | 1M | 131072 | ✓ |
 | Qwen3.8-Max | `qwen3.8-max` | 1M | 131072 | ✓ |
 | Qwen3.7-Max | `qwen3.7-max` | 1M | 131072 | |
@@ -129,8 +134,9 @@ opencode auth login   # Select Meoo
 | `MEOO_PROXY_HOME` | `~/.meoo-proxy` | `meoo-proxy` local session directory |
 
 ```bash
-node --check index.mjs && node --check opencode.mjs
-node --test --test-isolation=none test/offline.test.mjs
+node --check index.mjs && node --check opencode.mjs && node --check opencode2.mjs
+node tools/sync-icon.mjs --check
+npm test
 ```
 
 ---

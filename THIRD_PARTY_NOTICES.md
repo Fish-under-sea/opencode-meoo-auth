@@ -36,4 +36,11 @@
   它把 1.x 插件（auth.methods / config / provider.models / auth.loader）
   适配成 OpenCode 2.x 的 {id, setup(ctx)} 形态。
 
+## 4. Meoo 秒悟官方品牌图标（icon.png）
+
+- 来源：https://meoo.com/（官方站点图标资源）
+- 使用方式：`icon.png` 与 `package.json` 中的 `magpie.icon` 仅用于在 Magpie / OpenCode
+  插件界面及文档中标识 Meoo 供应商服务，商标与美术版权归 Meoo 秒悟官方所有；
+  本项目为第三方集成，与 Meoo 官方无隶属关系。
+
 MIT 许可证全文见本包 LICENSE 与上述各上游仓库。

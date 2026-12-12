@@ -32,6 +32,7 @@ const {
   beijingDayOf,
   hasDailyLoginGrantToday,
   bindCookieSignIn,
+  controlCall,
 } = _internal
 
 const GATEWAY = "https://gw.test/meoo/v1"
@@ -1034,6 +1035,95 @@ test("usage：api 账号（手填 AK）读不到积分，明确报错", async ()
     () => hooks.auth.usage(async () => ({ type: "api", key: "meoo_project_service_v1.x" })),
     /项目服务 AK/,
   )
+})
+
+// ---- issue #10：WAF 200 HTML / 官方 CLI 指纹 -----------------------------------
+
+test("controlCall：请求指纹对齐官方 CLI（cli 标记 + 0.5.8 版本 + 每请求唯一 Request-Id）", async () => {
+  await withFetch(async (mock) => {
+    await controlCall("https://meoo.test", "acc-1", "GET", "/open/v1/cli-compat/account/points")
+    await controlCall("https://meoo.test", "acc-1", "GET", "/open/v1/cli-compat/account/identity")
+    assert.equal(mock.calls.length, 2)
+    for (const c of mock.calls) {
+      assert.equal(c.init.headers["x-meoo-client"], "cli")
+      assert.equal(c.init.headers["x-meoo-cli-version"], "0.5.8")
+      assert.match(c.init.headers["x-meoo-request-id"], /^cli_req_[0-9a-f-]{36}$/)
+    }
+    assert.notEqual(mock.calls[0].init.headers["x-meoo-request-id"], mock.calls[1].init.headers["x-meoo-request-id"])
+  }, [[/\/account\//, () => json({ data: {} })]])
+})
+
+test("controlCall：HTTP 200 非 JSON（WAF/兜底页）显式报错，带 content-type 与响应片段", async () => {
+  const html = "<!DOCTYPE html><html><head><title>meoo</title></head><body>SPA fallback</body></html>"
+  await withFetch(async () => {
+    await assert.rejects(
+      () => controlCall("https://meoo.test", "acc-1", "GET", "/open/v1/cli-compat/account/points"),
+      (e) => {
+        assert.match(e.message, /非 JSON/)
+        assert.match(e.message, /HTTP 200/)
+        assert.match(e.message, /text\/html/)
+        assert.match(e.message, /SPA fallback/)
+        assert.equal(e.status, 200)
+        return true
+      },
+    )
+  }, [[/\/account\/points/, () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })]])
+})
+
+test("controlCall：200 空响应体维持现状（返回 null，不报错）", async () => {
+  await withFetch(async () => {
+    const out = await controlCall("https://meoo.test", "acc-1", "GET", "/open/v1/cli-compat/account/points")
+    assert.equal(out, null)
+  }, [[/\/account\/points/, () => new Response("", { status: 200 })]])
+})
+
+test("usage：上游 200 HTML 时把可读原因返回给宿主，不再显示假「0 积分」", async () => {
+  const { hooks } = await plugin(fakeClient())
+  const auth = {
+    type: "oauth", apiBase: "https://meoo.test", access: "acc-1", refresh: "ref-1",
+    expires: Date.now() + 3600_000, username: "Fishundersea", userId: "issue10-u",
+  }
+  await withFetch(async () => {
+    const u = await hooks.auth.usage(async () => auth)
+    assert.deepEqual(u.windows, [])
+    assert.match(u.error, /非 JSON/)
+    assert.equal(u.balance, undefined)
+  }, [
+    [/\/account\/points/, () => new Response("<html>waf</html>", { status: 200, headers: { "content-type": "text/html" } })],
+    [/\/account\/entitlement/, () => json({ data: {} })],
+  ])
+})
+
+test("usage：登录态过期仍抛出 signIn=expired（宿主据此标记重新登录）", async () => {
+  const { hooks } = await plugin(fakeClient())
+  const dead = { type: "oauth", apiBase: "https://meoo.test", access: "acc-x", expires: Date.now() - 1000 }
+  await assert.rejects(
+    () => hooks.auth.usage(async () => dead),
+    (e) => e.signIn === "expired",
+  )
+})
+
+test("fetchGatewayModels：目录与候选探测请求都带已验证可过 WAF 的 UA", async () => {
+  process.env.MEOO_GATEWAY_BASE_URL = GATEWAY
+  resetCatalogCache()
+  await withFetch(async (mock) => {
+    await fetchGatewayModels("ak-1")
+    assert.ok(mock.calls.length >= 2)
+    for (const c of mock.calls) assert.equal(c.init.headers["user-agent"], "opencode/0.5.0")
+  }, [
+    [/\/models/, () => json({ models: ["glm-5.2"] })],
+    [/\/chat\/completions/, () => json({ error: { message: "unsupported" } }, 400)],
+  ])
+})
+
+test("manualKeySignIn：网关校验请求也带 UA（WAF 环境下不被 200 HTML 骗过）", async () => {
+  process.env.MEOO_GATEWAY_BASE_URL = GATEWAY
+  const m = manualKeySignIn()
+  await withFetch(async (mock) => {
+    const ok = await m.callback("meoo_project_service_v1.abc")
+    assert.equal(ok.type, "success")
+    assert.equal(mock.calls[0].init.headers["user-agent"], "opencode/0.5.0")
+  }, [[/\/models/, () => json({ models: ["glm-5.2"] })]])
 })
 
 // ---- 网页 Cookie 绑定与每日签到（checkin）--------------------------------------

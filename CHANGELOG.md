@@ -2,6 +2,17 @@
 
 所有重要版本变更记录在本文件中，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [1.6.1] - 2026-12-11
+
+### Fixed
+- 控制面请求指纹对齐官方 `@aliyun-meoo/cli` 0.5.8：`x-meoo-cli-version` 从写死的 0.5.6 升级为 0.5.8，并补上每请求唯一的 `x-meoo-request-id`（`cli_req_<uuid>`），降低被上游风控/兜底页拦截的概率（#10）。
+- 控制面 HTTP 200 非 JSON 响应（阿里云 WAF 拦截页 / 前端 SPA 兜底页）不再被静默吞掉导致余额卡显示假「0 积分」，改为显式报错并附 content-type、trace-id 与脱敏响应片段（#10）。
+- `auth.usage` 失败时返回 `{ error, windows }` 把可读原因交给宿主额度卡；登录态过期（`signIn: "expired"`）仍原样抛出供宿主标记重新登录（#10）。
+- 直连网关的模型目录、候选模型探测与手填 AK 校验请求统一带 `user-agent: opencode/0.5.0`（与 #8 的 `gatewayFetch` 修复同值），补齐 WAF 环境下的裸 fetch 缺口。
+
+### Added
+- 新增 #10 回归单测：控制面指纹头、200 HTML 显式报错、usage 错误透出与过期抛出、网关直连 UA。
+
 ## [1.6.0] - 2026-12-09
 
 ### Added

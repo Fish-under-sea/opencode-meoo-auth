@@ -17,7 +17,7 @@
 // 凭证只存放在宿主的账号记录里（client.auth.set），本插件不落地任何文件。
 // 调用消耗 Meoo 账号自身额度，不绕过任何计费；与 Meoo 官方无关联。
 
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer } from "node:http"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -37,8 +37,19 @@ const PROD_CLIENT_ID = "meoo_app_tdWlRbpvAxN1EjmZ8XICxdTh"
 const TEST_CLIENT_ID = "meoo_app_SFNvmHUFNePxyyfGjCd9hyaE"
 const OAUTH_SCOPE = "cli.compat"
 const CALLBACK_PATH = "/oauth/callback"
-// 控制面要求 CLI 客户端标记（与 dsh-meoo-connect 同一套公开契约）。
-const CLI_HEADERS = { "x-meoo-client": "cli", "x-meoo-cli-version": "0.5.6" }
+// 控制面要求 CLI 客户端标记（与官方 @aliyun-meoo/cli 同一套公开契约）。
+// 2026-12 对照官方 CLI 0.5.8 源码（dist/lib/apiClient.js）：版本头随官方发版走，
+// 且每个请求要带唯一 X-Meoo-Request-Id（cli_req_<uuid>）。指纹落后会被上游
+// 风控/兜底页拦下（issue #10：HTTP 200 + HTML）。
+const CLI_VERSION = "0.5.8"
+const cliHeaders = () => ({
+  "x-meoo-client": "cli",
+  "x-meoo-cli-version": CLI_VERSION,
+  "x-meoo-request-id": `cli_req_${randomUUID()}`,
+})
+// 网关前方的阿里云 WAF 按 UA 放行（#8 实测）：直连网关的目录/探测/校验请求
+// 与 gatewayFetch 用同一个已验证值，别留裸 fetch 的缺口。
+const GATEWAY_USER_AGENT = "opencode/0.5.0"
 // 网页会话（Cookie）走浏览器那一套：不带 Bearer、不带 CLI 头，只带 Cookie + 浏览器 UA。
 const WEB_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 const REQUIRED_WEB_COOKIES = ["oneday_sid", "login_oneday_ticket"]
@@ -290,7 +301,7 @@ async function controlCall(apiBase, access, method, apiPath, body) {
     headers: {
       accept: "application/json",
       "content-type": "application/json",
-      ...CLI_HEADERS,
+      ...cliHeaders(),
       authorization: `Bearer ${access}`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -315,6 +326,19 @@ async function controlCall(apiBase, access, method, apiPath, body) {
       res.status === 401
         ? `${apiPath} 失败 HTTP 401（登录态已失效，请重新登录）: ${vendorError(json, text)}`
         : `${apiPath} 失败 HTTP ${res.status}: ${vendorError(json, text)}`,
+    )
+    err.status = res.status
+    throw err
+  }
+  // HTTP 200 但不是 JSON：meoo.com 前方的阿里云 WAF 拦截页与前端 SPA 兜底页
+  // 都以 200 + HTML 返回（#8 / issue #10）。此前这里静默返回 null，余额卡会
+  // 显示假「0 积分」。改为显式报错并带最小诊断信息（content-type / trace-id /
+  // 脱敏片段），能直接判定是 WAF 还是兜底页。空响应体仍是合法的「无内容」。
+  if (json === null && text) {
+    const ct = res.headers?.get?.("content-type") || "unknown"
+    const trace = res.headers?.get?.("x-meoo-trace-id") || res.headers?.get?.("eagleeye-traceid") || ""
+    const err = new Error(
+      `${apiPath} 返回了非 JSON 响应（HTTP ${res.status}，content-type: ${ct}），可能被网关/WAF 拦截，请稍后重试或重新登录${trace ? `（trace: ${trace}）` : ""}: ${cleanMessage(text).slice(0, 120)}`,
     )
     err.status = res.status
     throw err
@@ -498,7 +522,7 @@ async function acceptsModel(ak, id) {
   try {
     const res = await fetch(`${gatewayBase()}/chat/completions`, {
       method: "POST",
-      headers: { authorization: `Bearer ${ak}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${ak}`, "content-type": "application/json", "user-agent": GATEWAY_USER_AGENT },
       body: JSON.stringify({ model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1, stream: false }),
       signal: AbortSignal.timeout(20_000),
     })
@@ -529,7 +553,7 @@ async function fetchGatewayModels(ak) {
     return catalogCache.models
   }
   const res = await fetch(`${base}/models`, {
-    headers: { authorization: `Bearer ${ak}`, accept: "application/json" },
+    headers: { authorization: `Bearer ${ak}`, accept: "application/json", "user-agent": GATEWAY_USER_AGENT },
     signal: AbortSignal.timeout(25_000),
   })
   if (!res.ok) throw new Error(`模型目录 HTTP ${res.status}`)
@@ -853,7 +877,7 @@ function manualKeySignIn() {
           throw new Error("这是用户 Key（meoo_ak_…），不是项目服务 AK；请填 meoo_project_service_v1. 开头的项目服务 AK")
         }
         const res = await fetch(`${gatewayBase()}/models`, {
-          headers: { authorization: `Bearer ${key}`, accept: "application/json" },
+          headers: { authorization: `Bearer ${key}`, accept: "application/json", "user-agent": GATEWAY_USER_AGENT },
           signal: AbortSignal.timeout(15_000),
         })
         if (res.status === 401 || res.status === 403) {
@@ -1112,6 +1136,92 @@ async function checkinAccount(ctx, auth) {
   return { outcome: "ineligible", message: "当前账号未绑定网页 Cookie，无法自动领取每日登录积分：请在本插件「绑定网页 Cookie（每日登录）」补充，或打开 meoo.com 完成每日登录" }
 }
 
+/**
+ * 余额卡数据：Meoo 的积分账户（控制面 /account/points）。顶层 balance 就是卡片底部那行余额；
+ * activeGrants 里是每一批赠送积分（订阅/登录/邀请）的发放量与剩余量，
+ * 按来源各给一条 limit/amount/used 的数量窗口——分母是真实发放量，宿主才画进度条。
+ * 接口没给批次明细时退回一条聚合窗口（分母 = 当前有效总量 = 剩余 + 已用 + 冻结）。
+ */
+async function usageOf(ctx, auth) {
+  const { a } = await currentAuth(ctx, auth)
+  // 积分钱包与套餐权益并行读：权益只用于只读展示，接口不可用时不影响余额卡。
+  const [data, entitlement] = await Promise.all([
+    controlRequest(ctx, a, "GET", "/open/v1/cli-compat/account/points"),
+    controlRequest(ctx, a, "GET", "/open/v1/cli-compat/account/entitlement").catch(() => null),
+  ])
+  const acc = data?.account || {}
+  const left = int(acc.availableBalance)
+  const used = int(acc.totalConsumed)
+  const frozen = int(acc.frozenBalance)
+  const fmt = (n) => new Intl.NumberFormat("en-US").format(n)
+  // 不单独给「积分」钱包窗口：卡片的余额行已经用顶层 balance 显示同一个数，
+  // 再放一条 balance 窗口只会在顶部重复一遍「剩余 x 积分」。
+  const windows = []
+  // 每个赠送来源一行：limit=发放量、amount=已消耗（发放 - 剩余），
+  // 面板据此算「剩余 = limit - amount」，与钱包余额同源，不会自相矛盾。
+  for (const g of Array.isArray(data?.activeGrants) ? data.activeGrants : []) {
+    const initial = int(g?.totalInitialAmount)
+    if (initial <= 0) continue
+    const remain = Math.min(int(g?.totalRemainingAmount), initial)
+    const spent = initial - remain
+    const row = {
+      name: String(g?.sourceTypeName || g?.sourceType || "赠送积分"),
+      used: Math.max(0, Math.min(100, (spent / initial) * 100)),
+      amount: spent,
+      limit: initial,
+      unit: "积分",
+      display: `剩 ${fmt(remain)} / ${fmt(initial)} 积分`,
+      // 不是某条总额的拆分，而是独立的发放批次：不能标 aside，
+      // 额度面板会把 aside 窗口整个跳过（不进合计、也不画进度条）。
+    }
+    // runsOutAt/runsOut 是官方的「剩余额度何时作废、作废多少」：
+    // 积分没有重置周期，smart 路由就按最早作废时间给账号排先后。
+    const lapse = soonestLapse([g])
+    if (lapse) {
+      row.runsOutAt = lapse.day
+      row.runsOut = lapse.remaining
+    }
+    windows.push(row)
+  }
+  // 没有批次明细（或全是 0）时退回一条聚合窗口，免得卡片上只有余额没有条。
+  if (windows.length === 0) {
+    const total = left + used + frozen
+    if (total > 0) {
+      const pct = Math.max(0, Math.min(100, (used / total) * 100))
+      const agg = {
+        name: "积分用量",
+        used: pct,
+        amount: used,
+        limit: total,
+        unit: "积分",
+        display: `${fmt(used)} / ${fmt(total)} 积分`,
+      }
+      const lapse = soonestLapse(data?.activeGrants)
+      if (lapse) {
+        agg.runsOutAt = lapse.day
+        agg.runsOut = lapse.remaining
+      }
+      windows.push(agg)
+    }
+  }
+  if (frozen > 0) windows.push({ name: "冻结", display: `${fmt(frozen)} 积分`, aside: true })
+  // 官方「每日登录赠送积分」额度只做只读展示（来自套餐权益 /account/entitlement）。
+  // 真正的每日签到走 auth.checkin（GET /api/mc/entitlement/init），这里不代领。
+  const daily = dailyLoginOf(entitlement)
+  if (daily) {
+    const amount = daily.quota === -1 ? "不限" : `${fmt(daily.quota)} ${daily.unit}/日`
+    const granted = entitlement?.dailyLoginGranted === true ? " · 今日已到账" : ""
+    windows.push({ name: "每日登录", display: `${amount}${granted}`, aside: true })
+  }
+  const plan = await planOf(ctx, a)
+  return {
+    ...(plan ? { plan } : {}),
+    user: a.username || "",
+    balance: `${fmt(left)} 积分`,
+    windows,
+  }
+}
+
 // ---- 插件出口 ---------------------------------------------------------------
 
 /**
@@ -1321,7 +1431,7 @@ function gatewayFetch() {
   return async (input, init = {}) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url ?? String(input)
     const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
-    headers.set("user-agent", "opencode/0.5.0")
+    headers.set("user-agent", GATEWAY_USER_AGENT)
     init = { ...init, headers }
     if (!url.includes("/chat/completions") || typeof init.body !== "string") return fetch(url, init)
 
@@ -1407,10 +1517,7 @@ export const MeooAuthPlugin = async ({ client }) => {
           ...(a.serviceAk ? { serviceAk: a.serviceAk, serviceAkProjectId: a.serviceAkProjectId, projectUrlId: a.projectUrlId, apiBase: a.apiBase } : {}),
         }
       },
-      // 余额：Meoo 的积分账户（控制面 /account/points）。顶层 balance 就是卡片底部那行余额；
-      // activeGrants 里是每一批赠送积分（订阅/登录/邀请）的发放量与剩余量，
-      // 按来源各给一条 limit/amount/used 的数量窗口——分母是真实发放量，宿主才画进度条。
-      // 接口没给批次明细时退回一条聚合窗口（分母 = 当前有效总量 = 剩余 + 已用 + 冻结）。
+      // 余额卡：数据构造见 usageOf；失败时把可读原因交给宿主，过期仍抛出。
       async usage(getAuth) {
         const auth = await getAuth()
         if (!auth) throw new Error("还没有连接 Meoo")
@@ -1418,82 +1525,14 @@ export const MeooAuthPlugin = async ({ client }) => {
           throw new Error("手填的项目服务 AK 读不到积分账户；要用余额卡，请用浏览器授权登录一次")
         }
         if (auth.type !== "oauth") throw new Error("登录态类型未知，无法读取积分")
-        const { a } = await currentAuth(ctx, auth)
-        // 积分钱包与套餐权益并行读：权益只用于只读展示，接口不可用时不影响余额卡。
-        const [data, entitlement] = await Promise.all([
-          controlRequest(ctx, a, "GET", "/open/v1/cli-compat/account/points"),
-          controlRequest(ctx, a, "GET", "/open/v1/cli-compat/account/entitlement").catch(() => null),
-        ])
-        const acc = data?.account || {}
-        const left = int(acc.availableBalance)
-        const used = int(acc.totalConsumed)
-        const frozen = int(acc.frozenBalance)
-        const fmt = (n) => new Intl.NumberFormat("en-US").format(n)
-        // 不单独给「积分」钱包窗口：卡片的余额行已经用顶层 balance 显示同一个数，
-        // 再放一条 balance 窗口只会在顶部重复一遍「剩余 x 积分」。
-        const windows = []
-        // 每个赠送来源一行：limit=发放量、amount=已消耗（发放 - 剩余），
-        // 面板据此算「剩余 = limit - amount」，与钱包余额同源，不会自相矛盾。
-        for (const g of Array.isArray(data?.activeGrants) ? data.activeGrants : []) {
-          const initial = int(g?.totalInitialAmount)
-          if (initial <= 0) continue
-          const remain = Math.min(int(g?.totalRemainingAmount), initial)
-          const spent = initial - remain
-          const row = {
-            name: String(g?.sourceTypeName || g?.sourceType || "赠送积分"),
-            used: Math.max(0, Math.min(100, (spent / initial) * 100)),
-            amount: spent,
-            limit: initial,
-            unit: "积分",
-            display: `剩 ${fmt(remain)} / ${fmt(initial)} 积分`,
-            // 不是某条总额的拆分，而是独立的发放批次：不能标 aside，
-            // 额度面板会把 aside 窗口整个跳过（不进合计、也不画进度条）。
-          }
-          // runsOutAt/runsOut 是官方的「剩余额度何时作废、作废多少」：
-          // 积分没有重置周期，smart 路由就按最早作废时间给账号排先后。
-          const lapse = soonestLapse([g])
-          if (lapse) {
-            row.runsOutAt = lapse.day
-            row.runsOut = lapse.remaining
-          }
-          windows.push(row)
-        }
-        // 没有批次明细（或全是 0）时退回一条聚合窗口，免得卡片上只有余额没有条。
-        if (windows.length === 0) {
-          const total = left + used + frozen
-          if (total > 0) {
-            const pct = Math.max(0, Math.min(100, (used / total) * 100))
-            const agg = {
-              name: "积分用量",
-              used: pct,
-              amount: used,
-              limit: total,
-              unit: "积分",
-              display: `${fmt(used)} / ${fmt(total)} 积分`,
-            }
-            const lapse = soonestLapse(data?.activeGrants)
-            if (lapse) {
-              agg.runsOutAt = lapse.day
-              agg.runsOut = lapse.remaining
-            }
-            windows.push(agg)
-          }
-        }
-        if (frozen > 0) windows.push({ name: "冻结", display: `${fmt(frozen)} 积分`, aside: true })
-        // 官方「每日登录赠送积分」额度只做只读展示（来自套餐权益 /account/entitlement）。
-        // 真正的每日签到走 auth.checkin（GET /api/mc/entitlement/init），这里不代领。
-        const daily = dailyLoginOf(entitlement)
-        if (daily) {
-          const amount = daily.quota === -1 ? "不限" : `${fmt(daily.quota)} ${daily.unit}/日`
-          const granted = entitlement?.dailyLoginGranted === true ? " · 今日已到账" : ""
-          windows.push({ name: "每日登录", display: `${amount}${granted}`, aside: true })
-        }
-        const plan = await planOf(ctx, a)
-        return {
-          ...(plan ? { plan } : {}),
-          user: a.username || "",
-          balance: `${fmt(left)} 积分`,
-          windows,
+        try {
+          return await usageOf(ctx, auth)
+        } catch (e) {
+          // 登录态过期要原样抛：宿主读到 signIn:"expired" 才会标记重新登录。
+          if (e?.signIn === "expired") throw e
+          // 其余失败把可读原因交给宿主卡片（{ error, windows } 契约），
+          // 直接 throw 只会让宿主记成「读取失败」，用户看不到为什么（issue #10）。
+          return { error: cleanMessage(e?.message ?? String(e)), windows: [] }
         }
       },
       // 每日签到：有网页 Cookie 走官方 /api/mc/entitlement/init（Cookie 会话，非 Bearer）；
